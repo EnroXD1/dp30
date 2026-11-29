@@ -2496,7 +2496,8 @@
           "due_at": {
             "type": "string",
             "format": "date-time",
-            "title": "Due At"
+            "title": "Due At",
+            "description": "Срок выполнения позже времени создания заявки на сервере."
           },
           "parent_id": {
             "anyOf": [

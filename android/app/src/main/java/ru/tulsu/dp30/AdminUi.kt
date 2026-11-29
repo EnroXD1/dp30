@@ -91,7 +91,7 @@ fun AdminScreen(service: MobileService, actions: ScreenActions) {
         var code by remember { mutableStateOf(row?.optionalText("code").orEmpty()) }
         var login by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf(row?.getString("role") ?: "dispatcher") }
+        var role by remember { mutableStateOf(if (people && row != null) row.getString("role") else "dispatcher") }
         var active by remember { mutableStateOf(row?.getBoolean("active") ?: true) }
         var brigade by remember { mutableStateOf(row?.optionalLong("brigade_id")?.toString().orEmpty()) }
         val retry = remember { MutationRetry() }

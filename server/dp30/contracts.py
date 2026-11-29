@@ -26,7 +26,7 @@ class CreateRequest(Versioned):
     address: str = Field(min_length=1, max_length=250)
     description: str = Field(min_length=1, max_length=2000)
     priority: Literal["low", "normal", "high"]
-    due_at: AwareDatetime
+    due_at: AwareDatetime = Field(description="Срок выполнения позже времени создания заявки на сервере.")
     parent_id: int | None = Field(default=None, gt=0)
 
 

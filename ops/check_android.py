@@ -171,7 +171,13 @@ class Android:
         self.login("admin")
         self.tap("Раздел · Пользователи")
         self.tap("Справочники")
-        self.find("Насосное оборудование")
+        self.tap("Насосное оборудование")
+        self.find("Справочная запись")
+        self.tap("К списку")
+        self.tap("Раздел · Справочники", forward=False)
+        self.tap("Бригады")
+        self.tap("Бригада Север")
+        self.find("Карточка бригады")
         self.logout()
         return number, observed
 

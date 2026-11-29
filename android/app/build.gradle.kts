@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.kapt")
 }
+val debugKeystore = providers.gradleProperty("dp30DebugKeystore").orNull
+    ?: if (providers.environmentVariable("GITHUB_ACTIONS").orNull == "true") {
+        "${providers.environmentVariable("HOME").get()}/.android/debug.keystore"
+    } else null
+
 android {
     namespace = "ru.tulsu.dp30"
     compileSdk = 35
@@ -11,9 +16,16 @@ android {
         applicationId = "ru.tulsu.dp30"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    signingConfigs {
+        debugKeystore?.let { path ->
+            val store = file(path)
+            require(store.isFile) { "Debug signing keystore not found: $store" }
+            getByName("debug").storeFile = store
+        }
     }
     buildFeatures { compose = true }
     providers.gradleProperty("dp30DemoRes").orNull?.let { resourceDir ->

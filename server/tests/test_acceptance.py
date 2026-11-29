@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 import os
 import ssl
@@ -65,10 +66,14 @@ def get(client, headers, path):
     return r.json()
 
 
+def future_deadline():
+    return (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+
+
 def create(client, headers, **fields):
     return client.post("/api/v1/requests", headers=headers, json=packet(0, **{
         "address": "Учебный адрес 1", "description": "Осмотр", "priority": "high",
-        "due_at": "2020-01-01T00:00:00Z", **fields}))
+        "due_at": future_deadline(), **fields}))
 
 
 def command(client, headers, rid, version, action, **fields):
@@ -80,6 +85,12 @@ def new_request(client, dispatcher):
     r = create(client, dispatcher)
     assert r.status_code == 201, r.json()
     return r.json()["id"]
+
+
+def expire_request(rid):
+    with psycopg.connect(database_url()) as db:
+        db.execute("""UPDATE requests SET created_at = now() - interval '2 days',
+                      due_at = now() - interval '1 day' WHERE id=%s""", (rid,))
 
 
 def to_work(client, dispatcher, worker):
@@ -117,7 +128,11 @@ def test_t02_create_validation_and_exact_replay(api):
     headers = signin(client, "dispatcher")
     response = create(client, headers, address="")
     assert response.status_code == 422 and response.json()["detail"]["field"] == "address"
-    fields = packet(0, address="Учебная, 7", description="Осмотр", priority="normal", due_at="2030-12-30T12:00:00Z")
+    before = [row["id"] for row in get(client, headers, "/requests")["items"]]
+    past = create(client, headers, due_at="2020-01-01T12:00:00+03:00")
+    assert past.status_code == 422 and past.json()["detail"]["field"] == "due_at"
+    assert [row["id"] for row in get(client, headers, "/requests")["items"]] == before
+    fields = packet(0, address="Учебная, 7", description="Осмотр", priority="normal", due_at=future_deadline())
     first = client.post("/api/v1/requests", json=fields, headers=headers)
     repeat = second.post("/api/v1/requests", json=fields, headers=headers)
     assert first.status_code == repeat.status_code == 201
@@ -157,6 +172,8 @@ def test_t05_lifecycle_permissions_and_filters(api):
     assert command(one, other, rid, 2, "accept").status_code == 404
     assert one.get(f"/api/v1/requests/{rid}/events", headers=other).status_code == 404
     assert get(one, other, f"/requests?number={rid}")["items"] == []
+    assert get(one, worker, f"/requests?number={rid}&overdue=true")["items"] == []
+    expire_request(rid)
     assert len(get(one, worker, f"/requests?number={rid}&brigade_id=1&status=ASSIGNED&overdue=true")["items"]) == 1
     assert command(one, worker, rid, 2, "accept").status_code == 200
     assert command(one, dispatcher, rid, 3, "assign", brigade_id=2).status_code == 409
@@ -174,11 +191,13 @@ def test_t06_return_close_cancel(api):
     assert command(one, dispatcher, rid, 5, "return").status_code == 422
     returned = command(one, dispatcher, rid, 5, "return", reason="Нужен замер").json()
     assert returned["status"] == "IN_WORK" and returned["brigade_id"] == 1
+    expire_request(rid)
     assert command(one, worker, rid, 6, "complete", result="Повторный замер").status_code == 200
     assert command(one, dispatcher, rid, 7, "close").json()["status"] == "CLOSED"
     assert command(one, dispatcher, rid, 8, "cancel", reason="Недопустимо").status_code == 409
     assert get(one, manager, f"/summary?number={rid}")["overdue"] == 0
     related = create(one, dispatcher, parent_id=rid).json()["id"]
+    expire_request(related)
     assert command(one, dispatcher, related, 1, "cancel", reason="Проверка не нужна").json()["status"] == "CANCELLED"
     assert get(one, manager, f"/summary?number={related}")["overdue"] == 0
 

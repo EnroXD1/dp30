@@ -90,9 +90,15 @@ def create(db, user, data):
         return old
     if data.parent_id is not None and locate(db, user, data.parent_id)["status"] not in TERMINAL:
         invalid("parent_id", "Связать можно только с закрытой или отменённой заявкой.")
-    created = db.execute("""INSERT INTO requests(parent_id,address,description,priority,due_at)
-                           VALUES (%s,%s,%s,%s,%s) RETURNING id""",
-                         (data.parent_id, data.address, data.description, data.priority, data.due_at)).fetchone()
+    created = db.execute("""WITH timing AS (
+                               SELECT %s::timestamptz AS due_at, clock_timestamp() AS created_at
+                           )
+                           INSERT INTO requests(parent_id,address,description,priority,due_at,created_at)
+                           SELECT %s,%s,%s,%s,due_at,created_at FROM timing WHERE due_at > created_at
+                           RETURNING id""",
+                         (data.due_at, data.parent_id, data.address, data.description, data.priority)).fetchone()
+    if not created:
+        invalid("due_at", "Срок выполнения должен быть позже текущего времени.")
     row = locate(db, user, created["id"])
     event(db, user, data, row, "CREATE")
     return save(db, data.operation_id, user["id"], sig, row, row["id"])
