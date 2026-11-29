@@ -8,6 +8,8 @@ from argon2.exceptions import VerifyMismatchError
 from .access import PASSWORDS
 from .db import database_url, migrate
 
+DEFAULT_PASSWORD = "51588100"
+
 ACCOUNTS = [
     ("dispatcher", "Диспетчер Анна", "dispatcher", None),
     ("dispatcher2", "Диспетчер Олег", "dispatcher", None),
@@ -19,7 +21,7 @@ ACCOUNTS = [
 
 
 def seed(load=False, *, apply_password=False):
-    password = os.environ["DP30_DEMO_PASSWORD"]
+    password = os.environ.get("DP30_DEMO_PASSWORD", DEFAULT_PASSWORD)
     if not 8 <= len(password) <= 128 or password != password.strip() or any(c in password for c in "\r\n\0"):
         raise ValueError("DP30_DEMO_PASSWORD must be one line of 8 to 128 characters without surrounding whitespace.")
     with psycopg.connect(database_url()) as db:

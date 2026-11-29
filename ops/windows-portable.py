@@ -126,7 +126,7 @@ def serve():
     password = (DATABASE / "password.txt").read_text(encoding="ascii").strip()
     env = {
         **os.environ, "DP30_DATABASE_URL": conn + " dbname=dp30",
-        "PGPASSWORD": password, "DP30_DEMO_PASSWORD": "Dispatch-30-demo",
+        "PGPASSWORD": password,
     }
     with ExitStack() as cleanup:
         cleanup.callback(stop_database)

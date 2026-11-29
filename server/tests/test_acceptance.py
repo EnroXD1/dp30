@@ -262,6 +262,24 @@ def test_t08_summary_administration_and_audit(api):
     assert sum(totals["by_status"].values()) == totals["total"]
 
 
+def test_demo_default_password_requires_explicit_apply(api, monkeypatch):
+    one, two = api
+    monkeypatch.delenv("DP30_DEMO_PASSWORD")
+    seed()
+    signin(one, "dispatcher")
+
+    try:
+        seed(apply_password=True)
+        for login in ("dispatcher", "dispatcher2", "worker", "worker2", "manager", "admin"):
+            session = signin(one, login, "51588100")
+            assert get(two, session, "/auth/me")["login"] == login
+        seed(apply_password=True)
+        assert one.get("/api/v1/auth/me", headers=session).status_code == 200
+    finally:
+        monkeypatch.setenv("DP30_DEMO_PASSWORD", "Demo-test-30")
+        seed(apply_password=True)
+
+
 def test_demo_password_changes_only_when_applied(api, monkeypatch):
     one, two = api
     admin = signin(one, "admin")

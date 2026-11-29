@@ -31,19 +31,16 @@ try {
     }
     New-Item -ItemType Directory -Force '.local','.local/docker-tls','.local/docker-backup' | Out-Null
     if (-not (Test-Path $envFile)) {
-        @("POSTGRES_PASSWORD=$(New-Secret)","DP30_DEMO_PASSWORD=$(New-Secret)") | Set-Content -LiteralPath $envFile -Encoding ASCII
+        "POSTGRES_PASSWORD=$(New-Secret)" | Set-Content -LiteralPath $envFile -Encoding ASCII
     }
     $settings = ConvertFrom-StringData (Get-Content -LiteralPath $envFile -Raw)
     if ($settings.POSTGRES_PASSWORD -notmatch '^[a-f0-9]{48}$') {
         throw 'Invalid .local/docker.env. Restore the original file; do not reset an existing DB password.'
     }
     $hasSavedPassword = Test-Path -LiteralPath $demoPasswordFile -PathType Leaf
-    if ($ApplyDemoPassword -and -not $hasSavedPassword) {
-        throw "Save the desired demo password in $demoPasswordFile first."
-    }
     $demoPassword = if ($hasSavedPassword) {
         [IO.File]::ReadAllText((Join-Path $root $demoPasswordFile)).TrimEnd([char[]]"`r`n")
-    } else { $settings.DP30_DEMO_PASSWORD }
+    } else { '51588100' }
     if ($demoPassword.Length -lt 8 -or $demoPassword.Length -gt 128 -or
         $demoPassword -match '[\r\n\x00]' -or $demoPassword.Trim() -cne $demoPassword) {
         throw 'Use one line of 8 to 128 characters with no leading or trailing whitespace for the demo password.'
@@ -92,13 +89,13 @@ try {
     if (-not $ready) { throw 'HTTPS health check failed. Check Docker logs, port 8443, selected interface and firewall. Containers may still be running.' }
     Write-Host "`nDP30 Docker server ready: $url" -ForegroundColor Green
     Write-Host "Android public CA: $(Join-Path $root '.local/docker-tls/DP30-CA.crt')"
-    Write-Host 'Demo login: dispatcher / worker / manager / admin'
+    Write-Host 'Demo login: dispatcher / dispatcher2 / worker / worker2 / manager / admin'
     if ($ApplyDemoPassword) {
-        Write-Host "Saved password from $demoPasswordFile applied to demo accounts."
+        Write-Host 'Configured password applied to demo accounts. Sign in again if it changed.'
     } elseif ($hasSavedPassword) {
         Write-Host "Password for new demo accounts is read from $demoPasswordFile."
     } else {
-        Write-Host "Initial demo password: $demoPassword"
+        Write-Host 'Default password for new demo accounts: 51588100'
     }
     if ($BindAddress -ne '127.0.0.1') {
         $rule = "DP30 Docker HTTPS $BindAddress"
