@@ -260,3 +260,30 @@ def test_t08_summary_administration_and_audit(api):
                         AND status NOT IN ('CLOSED','CANCELLED')) FROM requests""").fetchone()
     assert (totals["total"],totals["overdue"]) == expected
     assert sum(totals["by_status"].values()) == totals["total"]
+
+
+def test_demo_password_changes_only_when_applied(api, monkeypatch):
+    one, two = api
+    admin = signin(one, "admin")
+    dispatcher = signin(one, "dispatcher")
+    created = one.post("/api/v1/users", headers=admin,
+                       json=packet(0, login="audit_manager", password="Audit-test-30",
+                                   display_name="Проверяющий", role="manager"))
+    assert created.status_code == 201, created.json()
+    observer = signin(two, "audit_manager", "Audit-test-30")
+    password = "Demo stand #30"
+    monkeypatch.setenv("DP30_DEMO_PASSWORD", password)
+
+    seed()
+    assert one.get("/api/v1/auth/me", headers=dispatcher).status_code == 200
+    signin(one, "dispatcher")
+
+    seed(apply_password=True)
+    assert two.get("/api/v1/auth/me", headers=dispatcher).status_code == 401
+    assert one.post("/api/v1/auth/login", json={"login": "dispatcher", "password": "Demo-test-30"}).status_code == 401
+    new_session = signin(two, "dispatcher", password)
+    assert one.get("/api/v1/auth/me", headers=observer).status_code == 200
+    signin(one, "audit_manager", "Audit-test-30")
+
+    seed(apply_password=True)
+    assert one.get("/api/v1/auth/me", headers=new_session).status_code == 200

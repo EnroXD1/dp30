@@ -3,6 +3,7 @@ import argparse
 import os
 
 import psycopg
+from argon2.exceptions import VerifyMismatchError
 
 from .access import PASSWORDS
 from .db import database_url, migrate
@@ -17,10 +18,10 @@ ACCOUNTS = [
 ]
 
 
-def seed(load=False):
+def seed(load=False, *, apply_password=False):
     password = os.environ["DP30_DEMO_PASSWORD"]
-    if len(password) < 8:
-        raise ValueError("DP30_DEMO_PASSWORD must contain at least 8 characters.")
+    if not 8 <= len(password) <= 128 or password != password.strip() or any(c in password for c in "\r\n\0"):
+        raise ValueError("DP30_DEMO_PASSWORD must be one line of 8 to 128 characters without surrounding whitespace.")
     with psycopg.connect(database_url()) as db:
         db.execute("""INSERT INTO reference_entries(kind,code,title)
                       VALUES ('equipment','demo-pump','Насосное оборудование'),
@@ -30,11 +31,23 @@ def seed(load=False):
         for name in ("Бригада Север", "Бригада Юг", *(f"Бригада {i:02}" for i in range(3, 11))):
             db.execute("INSERT INTO brigades(name) VALUES (%s) ON CONFLICT DO NOTHING", (name,))
             by_name[name] = db.execute("SELECT id FROM brigades WHERE name=%s", (name,)).fetchone()[0]
+        account_query = "SELECT id,password_hash FROM users WHERE login=%s"
+        if apply_password:
+            account_query += " FOR UPDATE"
         for login, label, role, brigade in ACCOUNTS:
-            if not db.execute("SELECT 1 FROM users WHERE login=%s", (login,)).fetchone():
+            account = db.execute(account_query, (login,)).fetchone()
+            if account is None:
                 db.execute("""INSERT INTO users(login,display_name,role,brigade_id,password_hash)
                               VALUES (%s,%s,%s,%s,%s)""",
                            (login, label, role, by_name.get(brigade), PASSWORDS.hash(password)))
+            elif apply_password:
+                user_id, current_hash = account
+                try:
+                    PASSWORDS.verify(current_hash, password)
+                except VerifyMismatchError:
+                    db.execute("UPDATE users SET password_hash=%s WHERE id=%s", (PASSWORDS.hash(password), user_id))
+                    db.execute("""UPDATE sessions SET revoked_at=clock_timestamp()
+                                  WHERE user_id=%s AND revoked_at IS NULL""", (user_id,))
         if load:
             if db.execute("SELECT count(*) FROM requests").fetchone()[0] != 0:
                 raise ValueError("Для нагрузочного набора используйте отдельную пустую базу.")
@@ -74,6 +87,7 @@ def seed(load=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--load", action="store_true")
+    parser.add_argument("--apply-password", action="store_true", help="Apply the configured password to existing demo accounts")
     args = parser.parse_args()
     migrate()
-    seed(args.load)
+    seed(args.load, apply_password=args.apply_password)

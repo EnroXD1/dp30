@@ -1,11 +1,13 @@
 param(
     [ValidateSet('Start','Stop','Update')][string]$Mode = 'Start',
-    [string]$BindAddress = ''
+    [string]$BindAddress = '',
+    [switch]$ApplyDemoPassword
 )
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $root = $PSScriptRoot
 $envFile = '.local/docker.env'
+$demoPasswordFile = '.local/demo-password.txt'
 $compose = @('compose','--project-name','dp30-docker','--env-file',$envFile,'-f','compose.yaml','-f','compose.launcher.yaml')
 function Invoke-Compose([string[]]$Arguments) {
     & docker @compose @Arguments
@@ -32,11 +34,22 @@ try {
         @("POSTGRES_PASSWORD=$(New-Secret)","DP30_DEMO_PASSWORD=$(New-Secret)") | Set-Content -LiteralPath $envFile -Encoding ASCII
     }
     $settings = ConvertFrom-StringData (Get-Content -LiteralPath $envFile -Raw)
-    if ($settings.POSTGRES_PASSWORD -notmatch '^[a-f0-9]{48}$' -or $settings.DP30_DEMO_PASSWORD -notmatch '^[a-f0-9]{48}$') {
+    if ($settings.POSTGRES_PASSWORD -notmatch '^[a-f0-9]{48}$') {
         throw 'Invalid .local/docker.env. Restore the original file; do not reset an existing DB password.'
     }
+    $hasSavedPassword = Test-Path -LiteralPath $demoPasswordFile -PathType Leaf
+    if ($ApplyDemoPassword -and -not $hasSavedPassword) {
+        throw "Save the desired demo password in $demoPasswordFile first."
+    }
+    $demoPassword = if ($hasSavedPassword) {
+        [IO.File]::ReadAllText((Join-Path $root $demoPasswordFile)).TrimEnd([char[]]"`r`n")
+    } else { $settings.DP30_DEMO_PASSWORD }
+    if ($demoPassword.Length -lt 8 -or $demoPassword.Length -gt 128 -or
+        $demoPassword -match '[\r\n\x00]' -or $demoPassword.Trim() -cne $demoPassword) {
+        throw 'Use one line of 8 to 128 characters with no leading or trailing whitespace for the demo password.'
+    }
     $env:POSTGRES_PASSWORD = $settings.POSTGRES_PASSWORD
-    $env:DP30_DEMO_PASSWORD = $settings.DP30_DEMO_PASSWORD
+    $env:DP30_DEMO_PASSWORD = $demoPassword
     $addresses = @(Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
         $_.AddressState -eq 'Preferred' -and $_.IPAddress -notmatch '^(127\.|169\.254\.|0\.)'
     } | Sort-Object -Property InterfaceAlias,IPAddress)
@@ -58,19 +71,21 @@ try {
     Invoke-Compose -Arguments @('config','--quiet')
     $image = & docker image ls --quiet 'dp30-launcher-server:local'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect local images.' }
-    if ($Mode -eq 'Update' -or -not $image) {
+    if ($Mode -eq 'Update' -or $ApplyDemoPassword -or -not $image) {
         Invoke-Compose -Arguments @('build','api1')
     }
     Invoke-Compose -Arguments @('run','--rm','--no-deps','tls',$BindAddress)
     Invoke-Compose -Arguments @('up','-d','--no-build')
-    Invoke-Compose -Arguments @('run','--rm','--no-deps','-e','DP30_DEMO_PASSWORD','api1','python','-m','dp30.demo')
+    $seed = @('run','--rm','--no-deps','-e','DP30_DEMO_PASSWORD','api1','python','-m','dp30.demo')
+    if ($ApplyDemoPassword) { $seed += '--apply-password' }
+    Invoke-Compose -Arguments $seed
     # Reload certificates even if Caddy was already running.
     Invoke-Compose -Arguments @('up','-d','--no-deps','--no-build','--force-recreate','https')
     $url = "https://${BindAddress}:8443"
     $ca = Join-Path $root '.local/docker-tls/ca.pem'
     $ready = $false
     for ($i=0; $i -lt 30; $i++) {
-        & curl.exe --noproxy '*' --cacert $ca --connect-timeout 2 --max-time 3 --fail --silent "$url/health" | Out-Null
+        & curl.exe --noproxy '*' --cacert $ca --ssl-revoke-best-effort --connect-timeout 2 --max-time 3 --fail --silent "$url/health" | Out-Null
         if ($LASTEXITCODE -eq 0) { $ready = $true; break }
         Start-Sleep -Seconds 1
     }
@@ -78,8 +93,13 @@ try {
     Write-Host "`nDP30 Docker server ready: $url" -ForegroundColor Green
     Write-Host "Android public CA: $(Join-Path $root '.local/docker-tls/DP30-CA.crt')"
     Write-Host 'Demo login: dispatcher / worker / manager / admin'
-    Write-Host "Initial demo password: $($settings.DP30_DEMO_PASSWORD)"
-    Write-Host 'Existing account passwords are not changed by the seed.'
+    if ($ApplyDemoPassword) {
+        Write-Host "Saved password from $demoPasswordFile applied to demo accounts."
+    } elseif ($hasSavedPassword) {
+        Write-Host "Password for new demo accounts is read from $demoPasswordFile."
+    } else {
+        Write-Host "Initial demo password: $demoPassword"
+    }
     if ($BindAddress -ne '127.0.0.1') {
         $rule = "DP30 Docker HTTPS $BindAddress"
         $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
